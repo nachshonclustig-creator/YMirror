@@ -14,6 +14,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.yarosfpv.ymirror.goggles.BitrateMode
 import com.yarosfpv.ymirror.goggles.CastState
@@ -26,6 +29,7 @@ import com.yarosfpv.ymirror.ui.theme.YMirrorTheme
 class MainActivity : ComponentActivity() {
     private val usbManager by lazy { getSystemService(USB_SERVICE) as UsbManager }
     private var accessory: UsbAccessory? = null
+    private var fitScale by mutableFloatStateOf(0.98f)
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -54,12 +58,13 @@ class MainActivity : ComponentActivity() {
                 val uiState = CastState.ui.value
                 val bitRateBps = uiState.bitrateMbps * 1_000_000
                 ScreenCastService.start(
-                    this,
-                    target,
-                    result.resultCode,
-                    data,
-                    bitRateBps,
-                    uiState.bitrateMode
+                    context = this,
+                    accessory = target,
+                    resultCode = result.resultCode,
+                    data = data,
+                    bitRateBps = bitRateBps,
+                    bitrateMode = uiState.bitrateMode,
+                    fitScale = fitScale,
                 )
             } else {
                 val message = getString(R.string.error_capture_not_granted)
@@ -91,6 +96,11 @@ class MainActivity : ComponentActivity() {
             YMirrorTheme {
                 GogglesScreen(
                     state = CastState.ui.value,
+                    fitScale = fitScale,
+                    onFitScaleChange = { scale ->
+                        fitScale = scale
+                        ScreenCastService.updateFitScale(this@MainActivity, scale)
+                    },
                     onStart = { startSelected() },
                     onStop = { stopSelected() },
                     onBackground = { moveTaskToBack(true) },
