@@ -1,13 +1,21 @@
 package com.yarosfpv.ymirror.goggles
 
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.Surface
 
 class ScreenEncoder(
@@ -21,15 +29,19 @@ class ScreenEncoder(
     private val onAccessUnit: (ByteArray) -> Unit,
 ) {
     private var codec: MediaCodec? = null
-    private var surface: Surface? = null
+    private var codecSurface: Surface? = null
+    private var imageReader: ImageReader? = null
+    private var readerThread: HandlerThread? = null
     private var display: VirtualDisplay? = null
     private var drainer: Thread? = null
+    private var reusableBitmap: Bitmap? = null
+
     @Volatile
     private var running = false
 
-    /** The parameter sets, prepended to every keyframe. */
     private var parameterSets = ByteArray(0)
 
+    @SuppressLint("WrongConstant")
     fun start() {
         val format = MediaFormat.createVideoFormat(MIME, width, height).apply {
             setInteger(
@@ -48,7 +60,6 @@ class ScreenEncoder(
             )
             setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
             setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel42)
-            // No reordering: the goggles keep one reference and no B-frames
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 setInteger(MediaFormat.KEY_LATENCY, 1)
@@ -57,18 +68,66 @@ class ScreenEncoder(
 
         val codec = MediaCodec.createEncoderByType(MIME)
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        val surface = codec.createInputSurface()
+        val inputSurface = codec.createInputSurface()
         codec.start()
         this.codec = codec
-        this.surface = surface
+        this.codecSurface = inputSurface
+
+        // Galaxy A52 native 20:9 landscape resolution (2400x1080)
+        val captureWidth = 2400
+        val captureHeight = 1080
+
+        val thread = HandlerThread("image-reader").apply { start() }
+        readerThread = thread
+        val handler = Handler(thread.looper)
+
+        val reader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2)
+        imageReader = reader
+
+        val dstRect = Rect(0, 0, width, height)
+
+        reader.setOnImageAvailableListener({ r ->
+            if (!running) return@setOnImageAvailableListener
+            val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+            try {
+                val plane = image.planes[0]
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val rowPadding = rowStride - pixelStride * captureWidth
+                val bitmapWidth = captureWidth + rowPadding / pixelStride
+
+                val bmp = reusableBitmap?.takeIf {
+                    it.width == bitmapWidth && it.height == captureHeight
+                } ?: Bitmap.createBitmap(bitmapWidth, captureHeight, Bitmap.Config.ARGB_8888).also {
+                    reusableBitmap = it
+                }
+
+                bmp.copyPixelsFromBuffer(buffer)
+
+                // Center-crop the 1920x1080 (16:9) area out of the 2400x1080 (20:9) frame
+                val cropX = (captureWidth - width) / 2
+                val srcRect = Rect(cropX, 0, cropX + width, captureHeight)
+
+                val canvas: Canvas = inputSurface.lockHardwareCanvas()
+                try {
+                    canvas.drawBitmap(bmp, srcRect, dstRect, null)
+                } finally {
+                    inputSurface.unlockCanvasAndPost(canvas)
+                }
+            } catch (_: Exception) {
+            } finally {
+                image.close()
+            }
+        }, handler)
 
         display = projection.createVirtualDisplay(
             "ymirror",
-            width,
-            height,
+            captureWidth,
+            captureHeight,
             densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            surface,
+            reader.surface,
             null,
             null,
         )
@@ -107,7 +166,6 @@ class ScreenEncoder(
                         buffer.limit(info.offset + info.size)
                         val payload = ByteArray(info.size).also { buffer.get(it) }
                         if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                            // The parameter sets, delivered as their own buffer
                             parameterSets = payload
                         } else {
                             val keyframe = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
@@ -124,13 +182,19 @@ class ScreenEncoder(
     fun stop() {
         running = false
         runCatching { display?.release() }
+        runCatching { imageReader?.close() }
+        runCatching { readerThread?.quitSafely() }
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
-        runCatching { surface?.release() }
+        runCatching { codecSurface?.release() }
         runCatching { projection.stop() }
+        reusableBitmap?.recycle()
+        reusableBitmap = null
         display = null
+        imageReader = null
+        readerThread = null
         codec = null
-        surface = null
+        codecSurface = null
     }
 
     private fun bytesOf(buffer: java.nio.ByteBuffer?): ByteArray {
