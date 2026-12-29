@@ -27,6 +27,7 @@ class ScreenEncoder(
     private val bitRate: Int,
     private val bitrateMode: BitrateMode,
     private val densityDpi: Int,
+    private val fitScale: Float = 0.98f,
     private val onAccessUnit: (ByteArray) -> Unit,
 ) {
     private var codec: MediaCodec? = null
@@ -40,13 +41,14 @@ class ScreenEncoder(
     @Volatile
     private var running = false
 
+    @Volatile
+    private var activeFitScale: Float = fitScale.coerceIn(0.5f, 1.0f)
+
     private var parameterSets = ByteArray(0)
 
-    // Auto-mode state: true = crop to target aspect (e.g. 16:9 video), false = fit full 2400x1080 screen
-    private var useCropMode = false
-    private var candidateCropMode = false
-    private var candidateStreak = 0
-    private var frameCounter = 0
+    fun setFitScale(scale: Float) {
+        activeFitScale = scale.coerceIn(0.5f, 1.0f)
+    }
 
     @SuppressLint("WrongConstant")
     fun start() {
@@ -80,7 +82,7 @@ class ScreenEncoder(
         this.codec = codec
         this.codecSurface = inputSurface
 
-        // Full Galaxy A52 landscape width so nothing is lost on normal screens
+        // Full Galaxy A52 landscape dimensions so nothing is cropped
         val captureWidth = 2400
         val captureHeight = 1080
 
@@ -92,13 +94,6 @@ class ScreenEncoder(
         imageReader = reader
 
         val fullSrcRect = Rect(0, 0, captureWidth, captureHeight)
-        val cropWidth = width.coerceAtMost(captureWidth)
-        val cropHeight = height.coerceAtMost(captureHeight)
-        val cropX = ((captureWidth - cropWidth) / 2).coerceAtLeast(0)
-        val cropY = ((captureHeight - cropHeight) / 2).coerceAtLeast(0)
-        val cropSrcRect = Rect(cropX, cropY, cropX + cropWidth, cropY + cropHeight)
-
-        val fullDstRect = Rect(0, 0, width, height)
 
         reader.setOnImageAvailableListener({ r ->
             if (!running) return@setOnImageAvailableListener
@@ -119,32 +114,19 @@ class ScreenEncoder(
 
                 bmp.copyPixelsFromBuffer(buffer)
 
-                frameCounter++
-                if (frameCounter % 3 == 0 && cropX > 0) {
-                    val detectedCrop = areSidebarsDark(bmp, cropX, captureHeight)
-                    if (detectedCrop == candidateCropMode) {
-                        candidateStreak++
-                    } else {
-                        candidateCropMode = detectedCrop
-                        candidateStreak = 1
-                    }
-                    if (candidateStreak >= 10) {
-                        useCropMode = candidateCropMode
-                    }
-                }
-
-                val activeSrcRect = if (useCropMode) cropSrcRect else fullSrcRect
-                val activeDstRect = if (useCropMode) {
-                    fullDstRect
-                } else {
-                    computeFittedRect(captureWidth, captureHeight, width, height)
-                }
+                val dstRect = computeFittedRect(
+                    srcW = captureWidth,
+                    srcH = captureHeight,
+                    dstW = width,
+                    dstH = height,
+                    scaleFactor = activeFitScale,
+                )
 
                 val canvas: Canvas = inputSurface.lockHardwareCanvas()
                 try {
                     // Wipe canvas black every frame to prevent ghosting when rotating portrait/landscape
                     canvas.drawColor(Color.BLACK)
-                    canvas.drawBitmap(bmp, activeSrcRect, activeDstRect, null)
+                    canvas.drawBitmap(bmp, fullSrcRect, dstRect, null)
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
@@ -169,48 +151,17 @@ class ScreenEncoder(
         drainer = Thread { drain() }.apply { name = "screen-encoder"; start() }
     }
 
-    private fun areSidebarsDark(bmp: Bitmap, sidebarWidth: Int, bmpHeight: Int): Boolean {
-        val rightStartX = (bmp.width - sidebarWidth).coerceAtLeast(0)
-        val stepY = (bmpHeight / 12).coerceAtLeast(1)
-        val stepX = (sidebarWidth / 4).coerceAtLeast(1)
-
-        var darkSamples = 0
-        var totalSamples = 0
-
-        var y = stepY / 2
-        while (y < bmpHeight) {
-            var x = stepX / 2
-            while (x < sidebarWidth) {
-                val p = bmp.getPixel(x, y)
-                val maxCh = maxOf(Color.red(p), Color.green(p), Color.blue(p))
-                if (maxCh < 18) darkSamples++
-                totalSamples++
-                x += stepX
-            }
-
-            var rx = rightStartX + stepX / 2
-            while (rx < bmp.width) {
-                val p = bmp.getPixel(rx, y)
-                val maxCh = maxOf(Color.red(p), Color.green(p), Color.blue(p))
-                if (maxCh < 18) darkSamples++
-                totalSamples++
-                rx += stepX
-            }
-            y += stepY
-        }
-
-        return totalSamples > 0 && (darkSamples.toFloat() / totalSamples.toFloat()) >= 0.92f
-    }
-
     private fun computeFittedRect(
         srcW: Int,
         srcH: Int,
         dstW: Int,
         dstH: Int,
+        scaleFactor: Float,
     ): Rect {
-        val scale = minOf(dstW.toFloat() / srcW.toFloat(), dstH.toFloat() / srcH.toFloat())
-        val outW = (srcW * scale).toInt().coerceAtLeast(1)
-        val outH = (srcH * scale).toInt().coerceAtLeast(1)
+        val baseScale = minOf(dstW.toFloat() / srcW.toFloat(), dstH.toFloat() / srcH.toFloat())
+        val finalScale = baseScale * scaleFactor.coerceIn(0.5f, 1.0f)
+        val outW = (srcW * finalScale).toInt().coerceAtLeast(1)
+        val outH = (srcH * finalScale).toInt().coerceAtLeast(1)
         val left = (dstW - outW) / 2
         val top = (dstH - outH) / 2
         return Rect(left, top, left + outW, top + outH)
