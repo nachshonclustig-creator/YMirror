@@ -51,7 +51,7 @@ class ScreenCastService : Service() {
         }
 
         if (intent?.action == ACTION_SET_FIT_SCALE) {
-            val scale = (intent.getFloatExtra(EXTRA_FIT_SCALE, currentFitScale)).coerceIn(0.5f, 1.0f)
+            val scale = (intent.getFloatExtra(EXTRA_FIT_SCALE, currentFitScale)).coerceIn(0.5f, 1.5f)
             currentFitScale = scale
             encoder?.setFitScale(scale)
             return START_NOT_STICKY
@@ -80,7 +80,7 @@ class ScreenCastService : Service() {
             BitrateMode.VBR
         }
         val fitScale = (intent?.getFloatExtra(EXTRA_FIT_SCALE, currentFitScale) ?: DEFAULT_FIT_SCALE)
-            .coerceIn(0.5f, 1.0f)
+            .coerceIn(0.5f, 1.5f)
         val brightness = (intent?.getFloatExtra(EXTRA_BRIGHTNESS, currentBrightness) ?: DEFAULT_BRIGHTNESS)
             .coerceIn(0.4f, 1.2f)
         currentFitScale = fitScale
