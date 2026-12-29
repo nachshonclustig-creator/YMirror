@@ -3,6 +3,7 @@ package com.yarosfpv.ymirror.goggles
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -73,8 +74,8 @@ class ScreenEncoder(
         this.codec = codec
         this.codecSurface = inputSurface
 
-        // Galaxy A52 native 20:9 landscape resolution (2400x1080)
-        val captureWidth = 2400
+        // 2220x1080 trims only the outer A52 sidebars without cutting off UI or video edges
+        val captureWidth = 2220
         val captureHeight = 1080
 
         val thread = HandlerThread("image-reader").apply { start() }
@@ -105,12 +106,13 @@ class ScreenEncoder(
 
                 bmp.copyPixelsFromBuffer(buffer)
 
-                // Center-crop the 1920x1080 (16:9) area out of the 2400x1080 (20:9) frame
                 val cropX = (captureWidth - width) / 2
                 val srcRect = Rect(cropX, 0, cropX + width, captureHeight)
 
                 val canvas: Canvas = inputSurface.lockHardwareCanvas()
                 try {
+                    // Wipe canvas black every frame to prevent ghosting when rotating portrait/landscape
+                    canvas.drawColor(Color.BLACK)
                     canvas.drawBitmap(bmp, srcRect, dstRect, null)
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
