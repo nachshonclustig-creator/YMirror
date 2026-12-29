@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
                     state = CastState.ui.value,
                     fitScale = fitScale,
                     onFitScaleChange = { scale ->
-                        val clamped = scale.coerceIn(0.5f, 1.0f)
+                        val clamped = scale.coerceIn(0.5f, 1.5f)
                         fitScale = clamped
                         ScreenCastService.updateFitScale(this@MainActivity, clamped)
                     },
