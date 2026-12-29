@@ -55,6 +55,7 @@ import com.yarosfpv.ymirror.goggles.BitrateMode
 import com.yarosfpv.ymirror.goggles.Phase
 import com.yarosfpv.ymirror.goggles.UiState
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private const val REPO_URL = "https://github.com/YLabs-FPV/YMirror"
@@ -69,6 +70,10 @@ fun GogglesScreen(
     state: UiState,
     fitScale: Float,
     onFitScaleChange: (Float) -> Unit,
+    brightnessEnabled: Boolean,
+    onBrightnessEnabledChange: (Boolean) -> Unit,
+    brightness: Float,
+    onBrightnessChange: (Float) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onBackground: () -> Unit,
@@ -85,16 +90,11 @@ fun GogglesScreen(
     LaunchedEffect(casting, showing) {
         needsSim = false
         if (casting && !showing) {
-            // Long enough that an already-in-simulator start comes up first
             delay(5000)
             needsSim = true
         }
     }
 
-    // Detecting "showing" relies on the goggles acking a start/ping, which
-    // isn't guaranteed to happen promptly (or at all, if it's actually
-    // already showing and the user just missed the window above) — so this
-    // must stay dismissible on its own, not just tied to onStop
     var simDialogDismissed by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(casting, showing) { simDialogDismissed = false }
 
@@ -144,7 +144,8 @@ fun GogglesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             StatusCard(state)
@@ -178,6 +179,13 @@ fun GogglesScreen(
             FitScaleControl(
                 fitScale = fitScale,
                 onChange = onFitScaleChange,
+            )
+
+            BrightnessControl(
+                enabled = brightnessEnabled,
+                onEnabledChange = onBrightnessEnabledChange,
+                brightness = brightness,
+                onBrightnessChange = onBrightnessChange,
             )
 
             if (casting && showing && backgrounded) {
@@ -226,31 +234,57 @@ private fun FitScaleControl(
     fitScale: Float,
     onChange: (Float) -> Unit,
 ) {
-    val isMaxFit = fitScale >= 0.99f
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val pct = (fitScale * 100f).roundToInt()
+    val scaleLabel = String.format(Locale.US, "%.2f", fitScale)
+    Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            if (isMaxFit) "Fit scale: 1.0f (100%)" else "Fit scale: 0.98f (98%)",
+            "Fit scale: ${scaleLabel}f ($pct%)",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Slider(
+            value = fitScale.coerceIn(0.5f, 1.0f),
+            onValueChange = { raw ->
+                val stepped = (raw * 100f).roundToInt() / 100f
+                onChange(stepped.coerceIn(0.5f, 1.0f))
+            },
+            valueRange = 0.5f..1.0f,
+        )
+    }
+}
+
+@Composable
+private fun BrightnessControl(
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    brightness: Float,
+    onBrightnessChange: (Float) -> Unit,
+) {
+    val pct = (brightness * 100f).roundToInt()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                "0.98",
-                style = MaterialTheme.typography.bodySmall,
+                if (enabled) "Brightness: $pct%" else "Brightness: Off (100%)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.width(8.dp))
             Switch(
-                checked = isMaxFit,
-                onCheckedChange = { checked -> onChange(if (checked) 1.0f else 0.98f) },
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
             )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "1.0",
-                style = MaterialTheme.typography.bodySmall,
+        }
+        if (enabled) {
+            Slider(
+                value = brightness.coerceIn(0.4f, 1.2f),
+                onValueChange = { raw ->
+                    val stepped = (raw * 100f).roundToInt() / 100f
+                    onBrightnessChange(stepped.coerceIn(0.4f, 1.2f))
+                },
+                valueRange = 0.4f..1.2f,
             )
         }
     }
