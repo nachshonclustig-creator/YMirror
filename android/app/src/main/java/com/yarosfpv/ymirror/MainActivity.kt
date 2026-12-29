@@ -14,6 +14,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.yarosfpv.ymirror.goggles.BitrateMode
 import com.yarosfpv.ymirror.goggles.CastState
@@ -26,6 +30,9 @@ import com.yarosfpv.ymirror.ui.theme.YMirrorTheme
 class MainActivity : ComponentActivity() {
     private val usbManager by lazy { getSystemService(USB_SERVICE) as UsbManager }
     private var accessory: UsbAccessory? = null
+    private var fitScale by mutableFloatStateOf(0.98f)
+    private var brightnessEnabled by mutableStateOf(true)
+    private var brightness by mutableFloatStateOf(1.0f)
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -53,13 +60,16 @@ class MainActivity : ComponentActivity() {
             if (result.resultCode == RESULT_OK && data != null && target != null) {
                 val uiState = CastState.ui.value
                 val bitRateBps = uiState.bitrateMbps * 1_000_000
+                val effectiveBrightness = if (brightnessEnabled) brightness else 1.0f
                 ScreenCastService.start(
-                    this,
-                    target,
-                    result.resultCode,
-                    data,
-                    bitRateBps,
-                    uiState.bitrateMode
+                    context = this,
+                    accessory = target,
+                    resultCode = result.resultCode,
+                    data = data,
+                    bitRateBps = bitRateBps,
+                    bitrateMode = uiState.bitrateMode,
+                    fitScale = fitScale,
+                    brightness = effectiveBrightness,
                 )
             } else {
                 val message = getString(R.string.error_capture_not_granted)
@@ -91,6 +101,28 @@ class MainActivity : ComponentActivity() {
             YMirrorTheme {
                 GogglesScreen(
                     state = CastState.ui.value,
+                    fitScale = fitScale,
+                    onFitScaleChange = { scale ->
+                        val clamped = scale.coerceIn(0.5f, 1.0f)
+                        fitScale = clamped
+                        ScreenCastService.updateFitScale(this@MainActivity, clamped)
+                    },
+                    brightnessEnabled = brightnessEnabled,
+                    onBrightnessEnabledChange = { enabled ->
+                        brightnessEnabled = enabled
+                        ScreenCastService.updateBrightness(
+                            this@MainActivity,
+                            if (enabled) brightness else 1.0f,
+                        )
+                    },
+                    brightness = brightness,
+                    onBrightnessChange = { value ->
+                        val clamped = value.coerceIn(0.4f, 1.2f)
+                        brightness = clamped
+                        if (brightnessEnabled) {
+                            ScreenCastService.updateBrightness(this@MainActivity, clamped)
+                        }
+                    },
                     onStart = { startSelected() },
                     onStop = { stopSelected() },
                     onBackground = { moveTaskToBack(true) },
