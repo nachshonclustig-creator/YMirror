@@ -39,6 +39,9 @@ class ScreenCastService : Service() {
     @Volatile
     private var currentFitScale: Float = DEFAULT_FIT_SCALE
 
+    @Volatile
+    private var currentBrightness: Float = DEFAULT_BRIGHTNESS
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -48,19 +51,23 @@ class ScreenCastService : Service() {
         }
 
         if (intent?.action == ACTION_SET_FIT_SCALE) {
-            val requestedScale = intent.getFloatExtra(EXTRA_FIT_SCALE, currentFitScale)
-            setFitScale(requestedScale)
-            return if (running) START_NOT_STICKY else START_NOT_STICKY
+            val scale = (intent.getFloatExtra(EXTRA_FIT_SCALE, currentFitScale)).coerceIn(0.5f, 1.0f)
+            currentFitScale = scale
+            encoder?.setFitScale(scale)
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_SET_BRIGHTNESS) {
+            val level = (intent.getFloatExtra(EXTRA_BRIGHTNESS, currentBrightness)).coerceIn(0.4f, 1.2f)
+            currentBrightness = level
+            encoder?.setBrightness(level)
+            return START_NOT_STICKY
         }
 
         startInForeground()
 
         // Already casting: ignore a duplicate start rather than open a second pipeline
         if (running) {
-            val requestedScale = intent?.getFloatExtra(EXTRA_FIT_SCALE, currentFitScale)
-            if (requestedScale != null) {
-                setFitScale(requestedScale)
-            }
             return START_NOT_STICKY
         }
 
@@ -72,9 +79,12 @@ class ScreenCastService : Service() {
         } else {
             BitrateMode.VBR
         }
-        val fitScale = (intent?.getFloatExtra(EXTRA_FIT_SCALE, DEFAULT_FIT_SCALE) ?: DEFAULT_FIT_SCALE)
+        val fitScale = (intent?.getFloatExtra(EXTRA_FIT_SCALE, currentFitScale) ?: DEFAULT_FIT_SCALE)
             .coerceIn(0.5f, 1.0f)
+        val brightness = (intent?.getFloatExtra(EXTRA_BRIGHTNESS, currentBrightness) ?: DEFAULT_BRIGHTNESS)
+            .coerceIn(0.4f, 1.2f)
         currentFitScale = fitScale
+        currentBrightness = brightness
 
         val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
@@ -90,15 +100,10 @@ class ScreenCastService : Service() {
         }
 
         running = true
-        worker = Thread { run(accessory, resultCode, data, bitRate, bitrateMode, fitScale) }
-            .apply { name = "cast"; start() }
+        worker = Thread {
+            run(accessory, resultCode, data, bitRate, bitrateMode, fitScale, brightness)
+        }.apply { name = "cast"; start() }
         return START_NOT_STICKY
-    }
-
-    fun setFitScale(scale: Float) {
-        val clamped = scale.coerceIn(0.5f, 1.0f)
-        currentFitScale = clamped
-        encoder?.setFitScale(clamped)
     }
 
     private fun run(
@@ -108,6 +113,7 @@ class ScreenCastService : Service() {
         bitRate: Int,
         bitrateMode: BitrateMode,
         fitScale: Float,
+        brightness: Float,
     ) {
         val manager = getSystemService(USB_SERVICE) as UsbManager
         CastState.set {
@@ -159,6 +165,7 @@ class ScreenCastService : Service() {
             bitrateMode = bitrateMode,
             densityDpi = metrics.densityDpi,
             fitScale = fitScale,
+            brightness = brightness,
         ) { accessUnit ->
             try {
                 session.sendPicture(accessUnit)
@@ -284,15 +291,19 @@ class ScreenCastService : Service() {
         private const val FPS = 60
         private const val DEFAULT_BITRATE = 16_000_000
         private const val DEFAULT_FIT_SCALE = 0.98f
+        private const val DEFAULT_BRIGHTNESS = 1.0f
 
         const val ACTION_STOP = "com.yarosfpv.ymirror.CAST_STOP"
         const val ACTION_SET_FIT_SCALE = "com.yarosfpv.ymirror.CAST_SET_FIT_SCALE"
+        const val ACTION_SET_BRIGHTNESS = "com.yarosfpv.ymirror.CAST_SET_BRIGHTNESS"
+
         private const val EXTRA_ACCESSORY = "accessory"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_DATA = "data"
         private const val EXTRA_BITRATE = "bitRate"
         private const val EXTRA_BITRATE_MODE = "bitRateMode"
         private const val EXTRA_FIT_SCALE = "fitScale"
+        private const val EXTRA_BRIGHTNESS = "brightness"
 
         fun start(
             context: Context,
@@ -302,6 +313,7 @@ class ScreenCastService : Service() {
             bitRateBps: Int,
             bitrateMode: BitrateMode,
             fitScale: Float = DEFAULT_FIT_SCALE,
+            brightness: Float = DEFAULT_BRIGHTNESS,
         ) {
             val intent = Intent(context, ScreenCastService::class.java).apply {
                 putExtra(EXTRA_ACCESSORY, accessory)
@@ -310,16 +322,25 @@ class ScreenCastService : Service() {
                 putExtra(EXTRA_BITRATE, bitRateBps)
                 putExtra(EXTRA_BITRATE_MODE, bitrateMode.name)
                 putExtra(EXTRA_FIT_SCALE, fitScale)
+                putExtra(EXTRA_BRIGHTNESS, brightness)
             }
             context.startForegroundService(intent)
         }
 
         fun updateFitScale(context: Context, fitScale: Float) {
-            val intent = Intent(context, ScreenCastService::class.java).apply {
-                action = ACTION_SET_FIT_SCALE
-                putExtra(EXTRA_FIT_SCALE, fitScale.coerceIn(0.5f, 1.0f))
-            }
-            context.startService(intent)
+            context.startService(
+                Intent(context, ScreenCastService::class.java)
+                    .setAction(ACTION_SET_FIT_SCALE)
+                    .putExtra(EXTRA_FIT_SCALE, fitScale)
+            )
+        }
+
+        fun updateBrightness(context: Context, brightness: Float) {
+            context.startService(
+                Intent(context, ScreenCastService::class.java)
+                    .setAction(ACTION_SET_BRIGHTNESS)
+                    .putExtra(EXTRA_BRIGHTNESS, brightness)
+            )
         }
 
         fun stop(context: Context) {
