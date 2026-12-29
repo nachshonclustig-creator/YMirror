@@ -67,6 +67,8 @@ val Phase.isCasting: Boolean
 @Composable
 fun GogglesScreen(
     state: UiState,
+    fitScale: Float,
+    onFitScaleChange: (Float) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onBackground: () -> Unit,
@@ -173,6 +175,11 @@ fun GogglesScreen(
                 onChange = onBitrateModeChange,
             )
 
+            FitScaleControl(
+                fitScale = fitScale,
+                onChange = onFitScaleChange,
+            )
+
             if (casting && showing && backgrounded) {
                 Text(
                     stringResource(R.string.hint_backgrounded),
@@ -210,6 +217,41 @@ fun GogglesScreen(
             delay(2500)
             backgrounded = true
             onBackground()
+        }
+    }
+}
+
+@Composable
+private fun FitScaleControl(
+    fitScale: Float,
+    onChange: (Float) -> Unit,
+) {
+    val isMaxFit = fitScale >= 0.99f
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (isMaxFit) "Fit scale: 1.0f (100%)" else "Fit scale: 0.98f (98%)",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "0.98",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = isMaxFit,
+                onCheckedChange = { checked -> onChange(if (checked) 1.0f else 0.98f) },
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "1.0",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
