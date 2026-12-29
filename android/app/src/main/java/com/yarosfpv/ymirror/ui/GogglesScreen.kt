@@ -243,12 +243,12 @@ private fun FitScaleControl(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Slider(
-            value = fitScale.coerceIn(0.5f, 1.0f),
+            value = fitScale.coerceIn(0.5f, 1.5f),
             onValueChange = { raw ->
                 val stepped = (raw * 100f).roundToInt() / 100f
-                onChange(stepped.coerceIn(0.5f, 1.0f))
+                onChange(stepped.coerceIn(0.5f, 1.5f))
             },
-            valueRange = 0.5f..1.0f,
+            valueRange = 0.5f..1.5f,
         )
     }
 }
